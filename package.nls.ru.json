@@ -34,7 +34,7 @@
 	"config.deepseekScript.description": "Путь к скрипту claude-ds; пусто = <каталог Claude>/deepseek/claude-ds.mjs. Ключ DeepSeek и резервные копии принадлежат скрипту, поэтому Companion их сам не пишет.",
 	"config.tabStatusMarkers.description": "Показывать статус сессии в начале названия вкладки Claude Code: [~] работает, [?] ждёт вас, [V] готово, [!] ошибка. Требует небольшой правки расширения Claude Code; после его обновлений правка ставится заново автоматически (каждый раз нужна одна перезагрузка окна).",
 	"config.projectTabTitle.description": "Называть вкладки Claude Code именем проекта (рабочей области). Использует ту же правку расширения Claude Code, что и статусы во вкладках.",
-	"config.projectTabTitle.always": "Всегда: вкладка сохраняет имя проекта, название сессии его не заменяет.",
+	"config.projectTabTitle.always": "Всегда: вкладка сохраняет имя проекта, сгенерированное название сессии его не заменяет. Сессия, которую вы переименовали в Claude Code, сохраняет ваше название.",
 	"config.projectTabTitle.untitled": "Только пока у сессии нет своего названия (вместо «Claude Code»).",
 	"config.projectTabTitle.off": "Выключено: названия от самого Claude."
 }

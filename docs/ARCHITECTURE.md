@@ -271,7 +271,13 @@ Claude names a tab without a session title `"Claude Code"` (both at panel creati
 webview's `rename_tab`) and later renames it to the generated session title. `projectTabTitle`
 replaces the title with the workspace name (truncated like Claude's labels, multi-root
 ` (Workspace)` suffix dropped): `always` — every title, `untitled` — only the placeholder, `off`.
-`__ccTitle` keeps Claude's raw title, so switching modes or deactivating restores it. A host seen
+`__ccTitle` keeps Claude's raw title, so switching modes or deactivating restores it.
+A session the user renamed keeps Claude's title even in `always`: the rename is read from Claude's
+files by `tabBadgeAnchor.sessionId` — `<transcript dir>/<id>/custom-title.json`, else the newest
+`custom-title` record in the transcript tail (`sessions.readCustomTitle`; the transcript is the
+store's path or found by `findTranscript` in every `<CLAUDE_CONFIG_DIR>/projects/*`). The answer is
+cached per session for 30 s and re-read at once whenever Claude sends the tab a new title, so a
+rename shows up immediately and a reopened tab keeps its name. A host seen
 before its first rename takes its raw title from the panel's creation title. The patch is applied
 while either `tabStatusMarkers` or `projectTabTitle` is on.
 

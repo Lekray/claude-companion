@@ -1860,6 +1860,60 @@ function hostStatus(host) {
 	return session ? session.status : "";
 }
 
+// Sessions the user renamed in Claude Code keep that name in their tab, even in mode "always".
+// sessionId -> { renamed, at, transcript, pending }; read from Claude's files, never from its memory.
+const customTitleCache = new Map();
+const CUSTOM_TITLE_TTL_MS = 30000;
+
+function claudeProjectsDir() {
+	return path.join(usage.claudeDir(process.env, os.homedir()), "projects");
+}
+
+async function lookupCustomTitle(id, entry) {
+	if (!entry.transcript) {
+		const current = activeStore();
+		const session = current && current.sessions ? current.sessions[id] : null;
+		entry.transcript =
+			(session && session.transcript) || (await sessions.findTranscript(claudeProjectsDir(), id)) || "";
+	}
+	return entry.transcript ? sessions.readCustomTitle(entry.transcript) : null;
+}
+
+// Re-reads in the background and retitles the tabs when the answer changes.
+function refreshCustomTitle(id) {
+	let entry = customTitleCache.get(id);
+	if (!entry) {
+		entry = { renamed: false, at: 0, transcript: "", pending: false };
+		customTitleCache.set(id, entry);
+	}
+	if (entry.pending) return;
+	entry.pending = true;
+	lookupCustomTitle(id, entry)
+		.catch(() => null)
+		.then((title) => {
+			const renamed = !!title;
+			const changed = renamed !== entry.renamed;
+			entry.renamed = renamed;
+			entry.at = Date.now();
+			entry.pending = false;
+			if (changed) retitleAllTabs();
+		});
+}
+
+function hostRenamed(host, force = false) {
+	const id = hostSessionId(host);
+	if (!id) return false;
+	const entry = customTitleCache.get(id);
+	if (force || !entry || Date.now() - entry.at > CUSTOM_TITLE_TTL_MS) refreshCustomTitle(id);
+	return !!(entry && entry.renamed);
+}
+
+// A renamed session shows Claude's title (which is the user's name) instead of the project name.
+function hostTitleMode(host, force = false) {
+	const mode = projectTabTitleMode();
+	return mode === "always" && hostRenamed(host, force) ? "untitled" : mode;
+}
+
 // Re-applies the marker of one host; drops hosts whose panel is gone.
 function retitleHost(host) {
 	try {
@@ -1875,7 +1929,7 @@ function retitleHost(host) {
 			hostStatus(host),
 			tabMarkersEnabled(),
 			projectTabTitle(),
-			projectTabTitleMode()
+			hostTitleMode(host)
 		);
 		if (panel.title !== title) panel.title = title;
 	} catch {
@@ -1891,7 +1945,10 @@ function installTabHooks() {
 	globalThis.__claudeCompanionTabTitle = (host, raw) => {
 		try {
 			tabHosts.add(host);
-			return patch.decorateTitle(raw, hostStatus(host), tabMarkersEnabled(), projectTabTitle(), projectTabTitleMode());
+			// A new title from Claude may be the user's rename: check the session again right away.
+			const force = host.__ccSeenRaw !== raw;
+			host.__ccSeenRaw = raw;
+			return patch.decorateTitle(raw, hostStatus(host), tabMarkersEnabled(), projectTabTitle(), hostTitleMode(host, force));
 		} catch {
 			return raw;
 		}
@@ -1918,6 +1975,7 @@ function removeTabHooks() {
 		}
 	}
 	tabHosts.clear();
+	customTitleCache.clear();
 }
 
 let patchState = "not checked";
@@ -2595,6 +2653,8 @@ module.exports = {
 		STR,
 		projectTabTitle,
 		projectTabTitleMode,
+		installTabHooks,
+		removeTabHooks,
 		buildStatusText,
 		buildSessionPart,
 		buildUsagePart,

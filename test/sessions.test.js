@@ -702,3 +702,42 @@ test("readTitle finds a title near the end of a file larger than 512 KB", async 
 	fs.writeFileSync(file, filler + "\r\n" + record({ type: "custom-title", customTitle: "Tail title" }) + "\r\n", "utf8");
 	assert.equal(await s.readTitle(file), "Tail title");
 });
+
+test("readCustomTitle prefers Claude's custom-title.json sidecar", async () => {
+	const dir = tempDir();
+	const file = path.join(dir, "abc.jsonl");
+	fs.writeFileSync(file, record({ type: "ai-title", aiTitle: "Generated" }) + "\n", "utf8");
+	assert.equal(await s.readCustomTitle(file), null, "an ai title is not a rename");
+	fs.mkdirSync(path.join(dir, "abc"));
+	fs.writeFileSync(path.join(dir, "abc", "custom-title.json"), JSON.stringify({ customTitle: " FML-001 " }), "utf8");
+	assert.equal(await s.readCustomTitle(file), "FML-001");
+});
+
+test("readCustomTitle falls back to custom-title records and survives bad input", async () => {
+	const dir = tempDir();
+	const file = path.join(dir, "abc.jsonl");
+	fs.writeFileSync(
+		file,
+		[record({ type: "custom-title", customTitle: "Mine" }), record({ type: "ai-title", aiTitle: "Newer ai" })].join("\n"),
+		"utf8"
+	);
+	assert.equal(await s.readCustomTitle(file), "Mine");
+	fs.mkdirSync(path.join(dir, "abc"));
+	fs.writeFileSync(path.join(dir, "abc", "custom-title.json"), "not json", "utf8");
+	assert.equal(await s.readCustomTitle(file), "Mine");
+	assert.equal(await s.readCustomTitle(path.join(dir, "absent.jsonl")), null);
+	assert.equal(await s.readCustomTitle(""), null);
+	assert.equal(await s.readCustomTitle(null), null);
+});
+
+test("findTranscript looks in every project folder and rejects path-like ids", async () => {
+	const dir = tempDir();
+	fs.mkdirSync(path.join(dir, "C--Users-a-other"));
+	fs.mkdirSync(path.join(dir, "c--Users-a-proj"));
+	const file = path.join(dir, "c--Users-a-proj", "1ba5e89d-5f67.jsonl");
+	fs.writeFileSync(file, "", "utf8");
+	assert.equal(await s.findTranscript(dir, "1ba5e89d-5f67"), file);
+	assert.equal(await s.findTranscript(dir, "missing"), null);
+	assert.equal(await s.findTranscript(dir, "../x"), null);
+	assert.equal(await s.findTranscript(path.join(dir, "absent"), "1ba5e89d-5f67"), null);
+});

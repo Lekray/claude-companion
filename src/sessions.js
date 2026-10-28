@@ -507,6 +507,49 @@ async function readTitle(transcriptPath) {
 	return custom || ai || prompt;
 }
 
+// A name the user gave the session in Claude Code. Claude keeps it in "<id>/custom-title.json" next
+// to the transcript and re-appends "custom-title" records to the transcript as it grows; older
+// sessions have only the records. Null when the session was never renamed.
+async function readCustomTitle(transcriptPath) {
+	if (typeof transcriptPath !== "string" || !transcriptPath.endsWith(".jsonl")) return null;
+	const sidecar = path.join(transcriptPath.slice(0, -".jsonl".length), "custom-title.json");
+	try {
+		const data = JSON.parse(await fs.promises.readFile(sidecar, "utf8"));
+		return (data && cleanTitle(data.customTitle)) || null;
+	} catch {
+		// no sidecar (or unreadable): fall back to the transcript
+	}
+	const lines = await readTailLines(transcriptPath);
+	if (!lines) return null;
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const record = parseLine(lines[i]);
+		if (record && record.type === "custom-title") return cleanTitle(record.customTitle) || null;
+	}
+	return null;
+}
+
+// Finds "<projectsDir>/<any project>/<sessionId>.jsonl"; the folder name encodes the cwd with a
+// drive-letter case that differs between launches, so every project folder is checked.
+async function findTranscript(projectsDir, sessionId) {
+	if (typeof sessionId !== "string" || !/^[\w-]+$/.test(sessionId)) return null;
+	let entries;
+	try {
+		entries = await fs.promises.readdir(projectsDir, { withFileTypes: true });
+	} catch {
+		return null;
+	}
+	for (const entry of entries) {
+		if (!entry.isDirectory()) continue;
+		const file = path.join(projectsDir, entry.name, `${sessionId}.jsonl`);
+		try {
+			if ((await fs.promises.stat(file)).isFile()) return file;
+		} catch {
+			// not in this project
+		}
+	}
+	return null;
+}
+
 module.exports = {
 	STORE_VERSION,
 	MAX_EFFECTS,
@@ -525,5 +568,7 @@ module.exports = {
 	summarize,
 	addEffect,
 	readContextTokens,
-	readTitle
+	readTitle,
+	readCustomTitle,
+	findTranscript
 };

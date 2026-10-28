@@ -90,6 +90,51 @@ test("Claude's 25-character tab labels truncate to 24 plus an ellipsis", () => {
 	assert.equal(x.truncateTitle(null), "");
 });
 
+test("a session the user renamed keeps its name in the tab, even after reopening", async () => {
+	const fs = require("fs");
+	const os = require("os");
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "cc-rename-"));
+	const project = path.join(home, "projects", "c--work-app");
+	fs.mkdirSync(path.join(project, "renamed"), { recursive: true });
+	fs.writeFileSync(path.join(project, "renamed.jsonl"), "", "utf8");
+	fs.writeFileSync(path.join(project, "renamed", "custom-title.json"), '{"customTitle":"FML-001"}', "utf8");
+	fs.writeFileSync(path.join(project, "plain.jsonl"), '{"type":"ai-title","aiTitle":"Fix parser"}\n', "utf8");
+	const previousDir = process.env.CLAUDE_CONFIG_DIR;
+	process.env.CLAUDE_CONFIG_DIR = home;
+	vscodeStub.workspace.name = "my-app";
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+	const makeHost = (sessionId) => ({ tabBadgeAnchor: { sessionId }, panelTab: { title: "Claude Code" } });
+	const rename = (host, raw) => {
+		host.__ccTitle = raw;
+		host.panelTab.title = globalThis.__claudeCompanionTabTitle(host, raw);
+	};
+	try {
+		x.installTabHooks();
+		const renamed = makeHost("renamed");
+		const plain = makeHost("plain");
+		rename(renamed, "FML-001");
+		rename(plain, "Fix parser");
+		assert.equal(plain.panelTab.title, "my-app");
+		await settle();
+		assert.equal(renamed.panelTab.title, "FML-001", "the rename is found and the tab retitled");
+		assert.equal(plain.panelTab.title, "my-app");
+		rename(renamed, "FML-001");
+		assert.equal(renamed.panelTab.title, "FML-001", "known renames apply synchronously");
+		// Claude creates a reopened tab with the session's listed title.
+		const reopened = makeHost("renamed");
+		reopened.panelTab.title = "FML-001";
+		globalThis.__claudeCompanionTabSeen(reopened);
+		assert.equal(reopened.panelTab.title, "FML-001", "the cached rename covers a reopened tab");
+		rename(reopened, "FML-001");
+		assert.equal(reopened.panelTab.title, "FML-001");
+	} finally {
+		x.removeTabHooks();
+		delete vscodeStub.workspace.name;
+		if (previousDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+		else process.env.CLAUDE_CONFIG_DIR = previousDir;
+	}
+});
+
 test("a tab is named after the project, truncated like Claude's labels", () => {
 	const ws = vscodeStub.workspace;
 	try {
