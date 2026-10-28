@@ -31,9 +31,9 @@ Claude limits are fetched from `https://api.anthropic.com/api/oauth/usage` with 
 
 ## Tab status markers
 
-VS Code gives no extension access to another extension's tab titles, so the companion inserts two tiny hooks into the Claude Code extension's `extension.js` (the first pristine copy is kept as `extension.js.bak-claude-companion`). The patch is all-or-nothing and self-healing: it is checked on every start and whenever extensions change, so after a Claude Code update it is re-applied automatically and VS Code asks for **one window reload**. If a future Claude build changes that code beyond recognition, the markers switch off with a single warning and everything else keeps working. Without the companion the patched code simply shows the plain title. Turn it off with `claudeCompanion.tabStatusMarkers`.
+VS Code gives no extension access to another extension's tab titles, so the companion inserts a few tiny hooks into the Claude Code extension's `extension.js` (the first pristine copy is kept as `extension.js.bak-claude-companion`). The patch is all-or-nothing and self-healing: it is checked on every start and whenever extensions change, so after a Claude Code update it is re-applied automatically and VS Code asks for **one window reload**. If a future Claude build changes that code beyond recognition, the markers switch off with a single warning and everything else keeps working. Without the companion the patched code simply shows the plain title. Turn it off with `claudeCompanion.tabStatusMarkers`.
 
-The same patch names Claude Code tabs after the project (workspace) instead of "Claude Code" and the session titles Claude generates (`claudeCompanion.projectTabTitle`: `always` by default, `untitled` = only until the session gets its own title, `off`). A session you renamed in Claude Code keeps your name in its tab, also after the tab is reopened. The session titles stay in the status bar tooltip.
+The same patch names Claude Code tabs after the project (workspace) instead of "Claude Code" (`claudeCompanion.projectTabTitle`). With the default `always`, a chat started in a new tab keeps the project name even after Claude generates a session title, and keeps it when reopened later; a session opened from history keeps its own title, and a session you renamed in Claude Code keeps your name. `untitled` uses the project name only until the session gets a title, `off` leaves Claude's titles alone. The session titles stay in the status bar tooltip.
 
 ## Settings
 
@@ -42,7 +42,7 @@ The same patch names Claude Code tabs after the project (workspace) instead of "
 | `claudeCompanion.statusBar` | `true` | Show the Companion status bar item. |
 | `claudeCompanion.sessionStatus` | `true` | Show the per-session status counters (`~` working, `?` waiting, `V` done, `!` error). |
 | `claudeCompanion.tabStatusMarkers` | `true` | Prefix Claude Code tab titles with the session status (patches the Claude extension, see above). |
-| `claudeCompanion.projectTabTitle` | `always` | Name Claude Code tabs after the project: `always`, `untitled` (only until the session has a title) or `off` (same patch). |
+| `claudeCompanion.projectTabTitle` | `always` | Name Claude Code tabs after the project: `always` (chats started in a new tab; history and renamed sessions keep their titles), `untitled` (only until the session has a title) or `off` (same patch). |
 | `claudeCompanion.usageInStatusBar` | `true` | Show the 5-hour and 7-day usage percentages in the status bar. |
 | `claudeCompanion.soundDone` | `true` | Rising chime when a turn finishes. |
 | `claudeCompanion.soundWaiting` | `true` | Double ping when Claude needs you. |

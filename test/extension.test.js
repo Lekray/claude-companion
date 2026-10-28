@@ -90,48 +90,119 @@ test("Claude's 25-character tab labels truncate to 24 plus an ellipsis", () => {
 	assert.equal(x.truncateTitle(null), "");
 });
 
-test("a session the user renamed keeps its name in the tab, even after reopening", async () => {
+// Drives the hooks the way Claude's patched bundle calls them, against a fake ~/.claude.
+function tabFixture() {
 	const fs = require("fs");
 	const os = require("os");
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "cc-rename-"));
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "cc-tabs-"));
 	const project = path.join(home, "projects", "c--work-app");
 	fs.mkdirSync(path.join(project, "renamed"), { recursive: true });
 	fs.writeFileSync(path.join(project, "renamed.jsonl"), "", "utf8");
 	fs.writeFileSync(path.join(project, "renamed", "custom-title.json"), '{"customTitle":"FML-001"}', "utf8");
-	fs.writeFileSync(path.join(project, "plain.jsonl"), '{"type":"ai-title","aiTitle":"Fix parser"}\n', "utf8");
+	fs.writeFileSync(path.join(project, "old.jsonl"), '{"type":"ai-title","aiTitle":"Fix parser"}\n', "utf8");
+	const state = {};
 	const previousDir = process.env.CLAUDE_CONFIG_DIR;
 	process.env.CLAUDE_CONFIG_DIR = home;
 	vscodeStub.workspace.name = "my-app";
-	const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
-	const makeHost = (sessionId) => ({ tabBadgeAnchor: { sessionId }, panelTab: { title: "Claude Code" } });
+	x.setAppContext({
+		globalState: { get: (key) => state[key], update: async (key, value) => void (state[key] = value) }
+	});
+	x.installTabHooks();
+	// A tab first seen a minute from now makes every fixture transcript older than the tab.
+	const makeHost = (sessionId, title = "Claude Code", fromHistory = false) => ({
+		tabBadgeAnchor: { sessionId },
+		panelTab: { title },
+		__ccSince: fromHistory ? Date.now() + 60000 : undefined
+	});
 	const rename = (host, raw) => {
 		host.__ccTitle = raw;
 		host.panelTab.title = globalThis.__claudeCompanionTabTitle(host, raw);
 	};
-	try {
-		x.installTabHooks();
-		const renamed = makeHost("renamed");
-		const plain = makeHost("plain");
-		rename(renamed, "FML-001");
-		rename(plain, "Fix parser");
-		assert.equal(plain.panelTab.title, "my-app");
-		await settle();
-		assert.equal(renamed.panelTab.title, "FML-001", "the rename is found and the tab retitled");
-		assert.equal(plain.panelTab.title, "my-app");
-		rename(renamed, "FML-001");
-		assert.equal(renamed.panelTab.title, "FML-001", "known renames apply synchronously");
-		// Claude creates a reopened tab with the session's listed title.
-		const reopened = makeHost("renamed");
-		reopened.panelTab.title = "FML-001";
-		globalThis.__claudeCompanionTabSeen(reopened);
-		assert.equal(reopened.panelTab.title, "FML-001", "the cached rename covers a reopened tab");
-		rename(reopened, "FML-001");
-		assert.equal(reopened.panelTab.title, "FML-001");
-	} finally {
+	const cleanup = () => {
 		x.removeTabHooks();
+		x.setAppContext(null);
 		delete vscodeStub.workspace.name;
 		if (previousDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
 		else process.env.CLAUDE_CONFIG_DIR = previousDir;
+	};
+	return { state, makeHost, rename, cleanup };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+test("a chat started in a new tab keeps the project name over Claude's titles", async () => {
+	const f = tabFixture();
+	try {
+		const host = f.makeHost("new-chat");
+		globalThis.__claudeCompanionTabSeen(host);
+		assert.equal(host.panelTab.title, "my-app", "the creation placeholder is replaced at once");
+		await settle();
+		f.rename(host, "Fix parser");
+		assert.equal(host.panelTab.title, "my-app");
+		assert.ok(f.state["claudeCompanion.projectTabSessions"]["new-chat"], "remembered for reopening");
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("a session opened from history keeps Claude's title", async () => {
+	const f = tabFixture();
+	try {
+		const host = f.makeHost("old", "Fix parser", true);
+		f.rename(host, "Fix parser");
+		await settle();
+		assert.equal(host.panelTab.title, "Fix parser");
+		f.rename(host, "Claude Code");
+		assert.equal(host.panelTab.title, "my-app", "the placeholder still becomes the project name");
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("a renamed session keeps the user's name, from the transcript or from Claude's rename", async () => {
+	const f = tabFixture();
+	try {
+		const reopened = f.makeHost("renamed", "FML-001");
+		f.rename(reopened, "FML-001");
+		await settle();
+		assert.equal(reopened.panelTab.title, "FML-001", "custom-title.json marks the rename");
+
+		const fresh = f.makeHost("new-chat");
+		f.rename(fresh, "Claude Code");
+		await settle();
+		// The webview retitles the tab first, then asks Claude to store the name.
+		f.rename(fresh, "My name");
+		assert.equal(fresh.panelTab.title, "my-app");
+		globalThis.__claudeCompanionSessionRenamed("new-chat", "My name");
+		await settle();
+		assert.equal(fresh.panelTab.title, "My name");
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("a remembered new-tab chat keeps the project name when reopened from history", async () => {
+	const f = tabFixture();
+	try {
+		f.state["claudeCompanion.projectTabSessions"] = { old: Date.now() };
+		const host = f.makeHost("old", "Fix parser", true);
+		f.rename(host, "Fix parser");
+		await settle();
+		assert.equal(host.panelTab.title, "my-app");
+	} finally {
+		f.cleanup();
+	}
+});
+
+test("a restored tab with a stale decorated title waits for Claude's own title", () => {
+	const f = tabFixture();
+	try {
+		const host = f.makeHost("old", "[V] my-app", true);
+		globalThis.__claudeCompanionTabSeen(host);
+		assert.equal(host.panelTab.title, "[V] my-app");
+		assert.equal(host.__ccTitle, undefined);
+	} finally {
+		f.cleanup();
 	}
 });
 

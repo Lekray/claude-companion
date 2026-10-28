@@ -23,15 +23,29 @@ const UNITS = [
 		marker: "__claudeCompanionTabSeen",
 		anchor: /applyTabIcon\(\)\{if\(!this\.panelTab\)return;/g,
 		replace: (m) => `${m}globalThis.__claudeCompanionTabSeen&&globalThis.__claudeCompanionTabSeen(this);`
+	},
+	{
+		// A rename from Claude's UI: the webview shows the new title before Claude writes it to the
+		// transcript (and never writes it for a chat without messages), so the companion is told here.
+		// Optional: without it renames are still picked up from the transcript, only later.
+		marker: "__claudeCompanionSessionRenamed",
+		optional: true,
+		anchor: /case"rename_session":return this\.renameSession\(([\w$]+)\.request\.sessionId,\1\.request\.title\)/g,
+		replace: (m, req) =>
+			`case"rename_session":return globalThis.__claudeCompanionSessionRenamed&&` +
+			`globalThis.__claudeCompanionSessionRenamed(${req}.request.sessionId,${req}.request.title),` +
+			m.slice('case"rename_session":return '.length)
 	}
 ];
 
-// Pure: returns the patched text plus which units were applied, already present or not found.
+// Pure: returns the patched text plus which units were applied, already present or not found
+// (`skipped` = optional units whose anchor is not found; they never block the others).
 function applyUnits(text, units = UNITS) {
 	let out = String(text);
 	const applied = [];
 	const present = [];
 	const missing = [];
+	const skipped = [];
 	for (const unit of units) {
 		if (out.includes(unit.marker)) {
 			present.push(unit.marker);
@@ -39,17 +53,17 @@ function applyUnits(text, units = UNITS) {
 		}
 		const matches = out.match(unit.anchor);
 		if (!matches || matches.length !== 1) {
-			missing.push(unit.marker);
+			(unit.optional ? skipped : missing).push(unit.marker);
 			continue;
 		}
 		out = out.replace(unit.anchor, unit.replace);
 		applied.push(unit.marker);
 	}
-	return { text: out, applied, present, missing };
+	return { text: out, applied, present, missing, skipped };
 }
 
-// Patches the bundle on disk. All-or-nothing: if any anchor is missing nothing is written, so a
-// half-patched bundle can never exist. Never throws.
+// Patches the bundle on disk. All-or-nothing: if any required anchor is missing nothing is written,
+// so a half-patched bundle can never exist. Never throws.
 async function patchFile(file, units = UNITS) {
 	let src;
 	try {

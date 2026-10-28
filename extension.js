@@ -1860,39 +1860,85 @@ function hostStatus(host) {
 	return session ? session.status : "";
 }
 
-// Sessions the user renamed in Claude Code keep that name in their tab, even in mode "always".
-// sessionId -> { renamed, at, transcript, pending }; read from Claude's files, never from its memory.
-const customTitleCache = new Map();
-const CUSTOM_TITLE_TTL_MS = 30000;
+// Which tabs keep the project name in mode "always": chats started in a new tab do; a session
+// opened from history keeps Claude's title, and a session the user renamed keeps that name.
+// sessionId -> { renamed, renamedHere, fresh, at, transcript, pending }.
+const sessionTitleInfo = new Map();
+const RENAME_RECHECK_MS = 30000;
+const RENAME_RETRY_MS = 2000;
+// A transcript created this long before its tab was first seen still counts as the tab's own chat.
+const FRESH_SLACK_MS = 5000;
+const PROJECT_TAB_SESSIONS_KEY = "claudeCompanion.projectTabSessions";
+const PROJECT_TAB_SESSIONS_MAX = 500;
 
 function claudeProjectsDir() {
 	return path.join(usage.claudeDir(process.env, os.homedir()), "projects");
 }
 
-async function lookupCustomTitle(id, entry) {
+// Sessions started in a new tab, remembered across reloads and windows: { sessionId: firstSeenMs }.
+function projectTabSessions() {
+	const value = safe(() => appContext.globalState.get(PROJECT_TAB_SESSIONS_KEY), null);
+	return value && typeof value === "object" ? value : {};
+}
+
+function rememberProjectTabSession(id) {
+	const all = Object.assign({}, projectTabSessions(), { [id]: Date.now() });
+	const kept = Object.entries(all)
+		.filter(([, at]) => Number.isFinite(at))
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, PROJECT_TAB_SESSIONS_MAX);
+	void safe(() => appContext.globalState.update(PROJECT_TAB_SESSIONS_KEY, Object.fromEntries(kept)));
+}
+
+// A session is the tab's own new chat when its transcript does not exist yet or was created after
+// the tab appeared; an older transcript means it was opened from history.
+async function isFreshSession(id, transcript, since) {
+	if (Object.prototype.hasOwnProperty.call(projectTabSessions(), id)) return true;
+	if (!transcript) return true;
+	try {
+		const stat = await fs.promises.stat(transcript);
+		return (stat.birthtimeMs || stat.ctimeMs) >= since - FRESH_SLACK_MS;
+	} catch {
+		return true;
+	}
+}
+
+async function lookupSessionTitle(id, entry, since) {
 	if (!entry.transcript) {
 		const current = activeStore();
 		const session = current && current.sessions ? current.sessions[id] : null;
 		entry.transcript =
 			(session && session.transcript) || (await sessions.findTranscript(claudeProjectsDir(), id)) || "";
 	}
-	return entry.transcript ? sessions.readCustomTitle(entry.transcript) : null;
+	const fresh = entry.fresh === null ? await isFreshSession(id, entry.transcript, since) : entry.fresh;
+	const renamed = entry.transcript ? !!(await sessions.readCustomTitle(entry.transcript)) : false;
+	return { fresh, renamed };
 }
 
-// Re-reads in the background and retitles the tabs when the answer changes.
-function refreshCustomTitle(id) {
-	let entry = customTitleCache.get(id);
+function sessionEntry(id) {
+	let entry = sessionTitleInfo.get(id);
 	if (!entry) {
-		entry = { renamed: false, at: 0, transcript: "", pending: false };
-		customTitleCache.set(id, entry);
+		entry = { renamed: false, renamedHere: false, fresh: null, at: 0, transcript: "", pending: false };
+		sessionTitleInfo.set(id, entry);
 	}
+	return entry;
+}
+
+// Re-reads Claude's files in the background and retitles the tabs when the answer changes.
+function refreshSessionTitle(id, since) {
+	const entry = sessionEntry(id);
 	if (entry.pending) return;
 	entry.pending = true;
-	lookupCustomTitle(id, entry)
-		.catch(() => null)
-		.then((title) => {
-			const renamed = !!title;
-			const changed = renamed !== entry.renamed;
+	lookupSessionTitle(id, entry, since)
+		.catch(() => ({ fresh: entry.fresh === null ? false : entry.fresh, renamed: entry.renamed }))
+		.then(({ fresh, renamed }) => {
+			const changed = renamed !== entry.renamed || fresh !== entry.fresh;
+			if (entry.fresh === null) {
+				logLine(`[tab] ${id.slice(0, 8)}: ${fresh ? "new chat" : "opened from history"}`);
+				if (fresh) rememberProjectTabSession(id);
+			}
+			if (renamed && !entry.renamed) logLine(`[tab] ${id.slice(0, 8)}: renamed (transcript)`);
+			entry.fresh = fresh;
 			entry.renamed = renamed;
 			entry.at = Date.now();
 			entry.pending = false;
@@ -1900,18 +1946,28 @@ function refreshCustomTitle(id) {
 		});
 }
 
-function hostRenamed(host, force = false) {
-	const id = hostSessionId(host);
-	if (!id) return false;
-	const entry = customTitleCache.get(id);
-	if (force || !entry || Date.now() - entry.at > CUSTOM_TITLE_TTL_MS) refreshCustomTitle(id);
-	return !!(entry && entry.renamed);
+function hostSince(host) {
+	if (!Number.isFinite(host.__ccSince)) host.__ccSince = Date.now();
+	return host.__ccSince;
 }
 
-// A renamed session shows Claude's title (which is the user's name) instead of the project name.
-function hostTitleMode(host, force = false) {
+// Mode "always" applies to the tab's own new chat only; everything else shows Claude's title,
+// with the project name standing in for Claude's "Claude Code" placeholder.
+function hostTitleMode(host, recheck = false) {
 	const mode = projectTabTitleMode();
-	return mode === "always" && hostRenamed(host, force) ? "untitled" : mode;
+	if (mode !== "always") return mode;
+	const id = hostSessionId(host);
+	if (!id) return "untitled";
+	const since = hostSince(host);
+	const entry = sessionTitleInfo.get(id);
+	if (recheck || !entry || Date.now() - entry.at > RENAME_RECHECK_MS) refreshSessionTitle(id, since);
+	if (recheck) {
+		// Claude writes a rename to the transcript after the tab already shows it.
+		const timer = setTimeout(() => refreshSessionTitle(id, since), RENAME_RETRY_MS);
+		if (timer.unref) timer.unref();
+	}
+	if (!entry || entry.renamed || entry.renamedHere) return "untitled";
+	return entry.fresh === true ? "always" : "untitled";
 }
 
 // Re-applies the marker of one host; drops hosts whose panel is gone.
@@ -1919,10 +1975,12 @@ function retitleHost(host) {
 	try {
 		const panel = host.panelTab;
 		if (!panel) return;
-		// Until Claude's first rename the panel still carries its creation title, which is raw.
+		hostSince(host);
+		// Before Claude's first rename a new tab carries the raw placeholder; any other title may be a
+		// stale decorated one restored by VS Code, so it waits for Claude's rename instead.
 		if (typeof host.__ccTitle !== "string") {
-			if (typeof panel.title !== "string") return;
-			host.__ccTitle = patch.stripMarker(panel.title);
+			if (patch.stripMarker(panel.title) !== patch.UNTITLED_TAB_TITLE) return;
+			host.__ccTitle = patch.UNTITLED_TAB_TITLE;
 		}
 		const title = patch.decorateTitle(
 			host.__ccTitle,
@@ -1945,10 +2003,11 @@ function installTabHooks() {
 	globalThis.__claudeCompanionTabTitle = (host, raw) => {
 		try {
 			tabHosts.add(host);
-			// A new title from Claude may be the user's rename: check the session again right away.
-			const force = host.__ccSeenRaw !== raw;
+			hostSince(host);
+			// A new title from Claude may be the user's rename: check the session again.
+			const recheck = host.__ccSeenRaw !== raw;
 			host.__ccSeenRaw = raw;
-			return patch.decorateTitle(raw, hostStatus(host), tabMarkersEnabled(), projectTabTitle(), hostTitleMode(host, force));
+			return patch.decorateTitle(raw, hostStatus(host), tabMarkersEnabled(), projectTabTitle(), hostTitleMode(host, recheck));
 		} catch {
 			return raw;
 		}
@@ -1961,12 +2020,25 @@ function installTabHooks() {
 			// a marker is cosmetic; never break Claude's own icon update
 		}
 	};
+	// Claude's UI renamed a session. The tab got the new title just before, so retitle right after.
+	globalThis.__claudeCompanionSessionRenamed = (sessionId, title) => {
+		try {
+			if (typeof sessionId !== "string" || !sessionId || typeof title !== "string" || !title.trim()) return;
+			sessionEntry(sessionId).renamedHere = true;
+			logLine(`[tab] ${sessionId.slice(0, 8)}: renamed in Claude`);
+			const timer = setTimeout(() => retitleAllTabs(), 0);
+			if (timer.unref) timer.unref();
+		} catch {
+			// never break Claude's own rename
+		}
+	};
 }
 
 // On deactivate the plain titles go back, so a reload never restores stale markers.
 function removeTabHooks() {
 	delete globalThis.__claudeCompanionTabTitle;
 	delete globalThis.__claudeCompanionTabSeen;
+	delete globalThis.__claudeCompanionSessionRenamed;
 	for (const host of Array.from(tabHosts)) {
 		try {
 			if (host.panelTab && typeof host.__ccTitle === "string") host.panelTab.title = host.__ccTitle;
@@ -1975,7 +2047,7 @@ function removeTabHooks() {
 		}
 	}
 	tabHosts.clear();
-	customTitleCache.clear();
+	sessionTitleInfo.clear();
 }
 
 let patchState = "not checked";
@@ -2654,6 +2726,9 @@ module.exports = {
 		projectTabTitle,
 		projectTabTitleMode,
 		installTabHooks,
+		setAppContext: (context) => {
+			appContext = context;
+		},
 		removeTabHooks,
 		buildStatusText,
 		buildSessionPart,

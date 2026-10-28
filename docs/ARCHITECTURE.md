@@ -252,13 +252,16 @@ re-reads the cache. A failed fetch keeps the last good slots (`okAt`) for up to 
 
 ## Tab status markers (`src/patch.js`)
 
-VS Code exposes no API to rename another extension's webview tab, so two hooks are patched into
+VS Code exposes no API to rename another extension's webview tab, so hooks are patched into
 `anthropic.claude-code/extension.js` (regex anchors — the bundle is minified and local names change
 between builds; class fields `panelTab`, `applyTabIcon`, `tabBadgeAnchor` are stable):
 
 - `this.panelTab.title=<fn>(<req>.request.title)` → keep the raw title in `this.__ccTitle` and set
   `globalThis.__claudeCompanionTabTitle(this, raw)` when present (else the raw title);
-- start of `applyTabIcon()` → `globalThis.__claudeCompanionTabSeen(this)`.
+- start of `applyTabIcon()` → `globalThis.__claudeCompanionTabSeen(this)`;
+- optional: `case"rename_session":return this.renameSession(...)` →
+  `globalThis.__claudeCompanionSessionRenamed(sessionId, title)` first. An optional unit whose anchor
+  is gone is reported as `skipped` and never blocks the required ones.
 
 Both extensions share one extension host, so the companion defines those globals, keeps the panel
 hosts in a set, and on every store change sets `[~] / [?] / [V] / [!]` + raw title by the session of
@@ -272,14 +275,23 @@ webview's `rename_tab`) and later renames it to the generated session title. `pr
 replaces the title with the workspace name (truncated like Claude's labels, multi-root
 ` (Workspace)` suffix dropped): `always` — every title, `untitled` — only the placeholder, `off`.
 `__ccTitle` keeps Claude's raw title, so switching modes or deactivating restores it.
-A session the user renamed keeps Claude's title even in `always`: the rename is read from Claude's
-files by `tabBadgeAnchor.sessionId` — `<transcript dir>/<id>/custom-title.json`, else the newest
-`custom-title` record in the transcript tail (`sessions.readCustomTitle`; the transcript is the
-store's path or found by `findTranscript` in every `<CLAUDE_CONFIG_DIR>/projects/*`). The answer is
-cached per session for 30 s and re-read at once whenever Claude sends the tab a new title, so a
-rename shows up immediately and a reopened tab keeps its name. A host seen
-before its first rename takes its raw title from the panel's creation title. The patch is applied
-while either `tabStatusMarkers` or `projectTabTitle` is on.
+
+In `always` only the tab's own new chat keeps the project name; per `tabBadgeAnchor.sessionId`:
+- **renamed** → Claude's title (the user's name). Known at once from the rename hook — the webview
+  retitles the tab *before* it sends `rename_session`, and Claude skips writing the name for a chat
+  without messages — and otherwise from Claude's files: `<transcript dir>/<id>/custom-title.json`,
+  else the newest `custom-title` record in the transcript tail (`sessions.readCustomTitle`), re-read
+  every 30 s, on every new title from Claude and 2 s after it;
+- **new chat** (fresh) → the project name. Fresh = no transcript yet, or its birth time is no more
+  than 5 s before the tab was first seen; fresh ids are kept in `globalState`
+  (`claudeCompanion.projectTabSessions`, newest 500), so a reload or a reopen keeps the project name;
+- **opened from history** (older transcript) and anything not decided yet → `untitled` behaviour.
+
+The transcript is the store's path or found by `findTranscript` in every
+`<CLAUDE_CONFIG_DIR>/projects/*` (the folder's drive-letter case varies). A host seen before its first
+rename adopts only the raw `"Claude Code"` placeholder; any other panel title may be a stale decorated
+one restored by VS Code, so it waits for Claude's `rename_tab`. The patch is applied while either
+`tabStatusMarkers` or `projectTabTitle` is on.
 
 ## Settings (`claudeCompanion.*`)
 

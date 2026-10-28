@@ -9,20 +9,67 @@ const vm = require("vm");
 
 const patch = require(path.join(__dirname, "..", "src", "patch.js"));
 
-// Shaped like the minified Claude Code 2.1.301 bundle around both anchors.
+// Shaped like the minified Claude Code 2.1.301 bundle around both required anchors.
 const SAMPLE =
 	'class P{async processRequest($,J){if($.request.type==="rename_tab"){if(this.panelTab&&typeof $.request.title==="string")' +
 	"this.panelTab.title=n3($.request.title),this.lastRenameTabFlags={a:1},this.applyTabIcon();" +
 	'return{type:"rename_tab_response"}}}applyTabIcon(){if(!this.panelTab)return;this.icon="x"}}';
 
-test("applyUnits patches both anchors once and is idempotent", () => {
-	const first = patch.applyUnits(SAMPLE);
-	assert.deepEqual(first.applied, ["__claudeCompanionTabTitle", "__claudeCompanionTabSeen"]);
+// Plus the request switch of Claude Code 2.1.312 that carries the optional rename anchor.
+const SAMPLE_RENAME =
+	SAMPLE +
+	'class R{renamed=[];handle($){switch($.request.type){case"rename_session":return this.renameSession($.request.sessionId,$.request.title);' +
+	'default:return null}}renameSession(i,t){this.renamed.push([i,t]);return"ok"}}';
+
+const REQUIRED = ["__claudeCompanionTabTitle", "__claudeCompanionTabSeen"];
+const ALL = [...REQUIRED, "__claudeCompanionSessionRenamed"];
+
+test("applyUnits patches every anchor once and is idempotent", () => {
+	const first = patch.applyUnits(SAMPLE_RENAME);
+	assert.deepEqual(first.applied, ALL);
 	assert.deepEqual(first.missing, []);
+	assert.deepEqual(first.skipped, []);
 	const second = patch.applyUnits(first.text);
 	assert.deepEqual(second.applied, []);
-	assert.deepEqual(second.present, ["__claudeCompanionTabTitle", "__claudeCompanionTabSeen"]);
+	assert.deepEqual(second.present, ALL);
 	assert.equal(second.text, first.text);
+});
+
+test("a missing optional anchor is skipped and never blocks the required ones", async () => {
+	const res = patch.applyUnits(SAMPLE);
+	assert.deepEqual(res.applied, REQUIRED);
+	assert.deepEqual(res.missing, []);
+	assert.deepEqual(res.skipped, ["__claudeCompanionSessionRenamed"]);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cc-patch-"));
+	const file = path.join(dir, "extension.js");
+	fs.writeFileSync(file, SAMPLE);
+	assert.equal((await patch.patchFile(file)).ok, true);
+});
+
+test("an older bundle patched with the two hooks gains the rename hook on the next check", () => {
+	const old = patch.applyUnits(SAMPLE_RENAME, patch.UNITS.slice(0, 2)).text;
+	const res = patch.applyUnits(old);
+	assert.deepEqual(res.applied, ["__claudeCompanionSessionRenamed"]);
+	assert.deepEqual(res.present, REQUIRED);
+});
+
+test("the rename hook sees every rename and Claude's own rename still runs", () => {
+	const code = patch.applyUnits(SAMPLE_RENAME).text;
+	const run = (globals) => {
+		const ctx = vm.createContext(Object.assign({}, globals));
+		ctx.globalThis = ctx;
+		vm.runInContext(`${code}; var r = new R();`, ctx);
+		ctx.result = vm.runInContext('r.handle({ request: { type: "rename_session", sessionId: "s1", title: "Mine" } })', ctx);
+		return ctx;
+	};
+	const plain = run({});
+	assert.equal(plain.result, "ok");
+	assert.deepEqual(JSON.parse(JSON.stringify(plain.r.renamed)), [["s1", "Mine"]]);
+	const seen = [];
+	const hooked = run({ __claudeCompanionSessionRenamed: (id, title) => seen.push([id, title]) });
+	assert.equal(hooked.result, "ok");
+	assert.deepEqual(seen, [["s1", "Mine"]]);
+	assert.deepEqual(JSON.parse(JSON.stringify(hooked.r.renamed)), [["s1", "Mine"]]);
 });
 
 test("anchors survive renamed minified locals", () => {
