@@ -81,7 +81,7 @@ The same patch names Claude Code tabs after the project (workspace) instead of "
 Requirements: VS Code 1.100 or newer, the official **Claude Code** extension, and a logged-in Claude Code CLI (subscription limits additionally need a Claude subscription login).
 
 ```bash
-code --install-extension claude-companion-0.1.0.vsix
+code --install-extension claude-companion-0.4.0.vsix
 ```
 
 Reload the window. Hooks are installed on activation. For the tab markers the Claude extension is patched on the first start and VS Code asks for one more reload. To uninstall, remove the extension — its `vscode:uninstall` script removes the hook entries.
@@ -90,7 +90,7 @@ Building from source:
 
 ```bash
 python scripts/gen-assets.py                 # font, icon and sounds (deterministic)
-python scripts/build-vsix.py . 0.1.0 claude-companion-0.1.0.vsix
+python scripts/build-vsix.py . 0.4.0 claude-companion-0.4.0.vsix
 node --test "test/**/*.test.js"
 ```
 

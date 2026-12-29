@@ -81,7 +81,7 @@ VS Code 不允许一个扩展修改另一个扩展的标签页标题，因此本
 要求：VS Code 1.100 或更高版本、官方 **Claude Code** 扩展，以及已登录的 Claude Code CLI（订阅额度还需要登录 Claude 订阅）。
 
 ```bash
-code --install-extension claude-companion-0.1.0.vsix
+code --install-extension claude-companion-0.4.0.vsix
 ```
 
 然后重新加载窗口。钩子会在激活时安装。为显示标签页状态，首次启动时会给 Claude 扩展打补丁，VS Code 会再请求重新加载一次。卸载扩展即可，它的 `vscode:uninstall` 脚本会删除钩子条目。
@@ -90,7 +90,7 @@ code --install-extension claude-companion-0.1.0.vsix
 
 ```bash
 python scripts/gen-assets.py                 # 字体、图标和提示音（确定性输出）
-python scripts/build-vsix.py . 0.1.0 claude-companion-0.1.0.vsix
+python scripts/build-vsix.py . 0.4.0 claude-companion-0.4.0.vsix
 node --test "test/**/*.test.js"
 ```
 

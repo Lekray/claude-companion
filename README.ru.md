@@ -81,7 +81,7 @@ VS Code не даёт одному расширению менять назва�
 Требования: VS Code 1.100 или новее, официальное расширение **Claude Code** и выполненный вход в Claude Code CLI (для лимитов подписки нужен вход в подписку Claude).
 
 ```bash
-code --install-extension claude-companion-0.1.0.vsix
+code --install-extension claude-companion-0.4.0.vsix
 ```
 
 Перезагрузите окно. Хуки устанавливаются при активации. Для статусов во вкладках при первом запуске правится расширение Claude, и VS Code попросит ещё одну перезагрузку. Для удаления достаточно убрать расширение — его скрипт `vscode:uninstall` удалит записи хуков.
@@ -90,7 +90,7 @@ code --install-extension claude-companion-0.1.0.vsix
 
 ```bash
 python scripts/gen-assets.py                 # шрифт, значок и звуки (детерминированно)
-python scripts/build-vsix.py . 0.1.0 claude-companion-0.1.0.vsix
+python scripts/build-vsix.py . 0.4.0 claude-companion-0.4.0.vsix
 node --test "test/**/*.test.js"
 ```
 

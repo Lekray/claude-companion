@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - Claude Code tabs are named after the project (workspace) instead of "Claude Code" (setting `claudeCompanion.projectTabTitle`). With the default `always`, a chat started in a new tab keeps the project name over the generated session title, also when reopened later; a session opened from history keeps its title and a session renamed by hand keeps that name, right after the rename too. `untitled` = the project name only until the session gets its own title, `off` = Claude's titles. It uses the same Claude Code patch as the tab status markers (now applied while either feature is on), plus an optional third hook on Claude's session rename; one window reload applies it.
