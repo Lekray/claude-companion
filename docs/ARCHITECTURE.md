@@ -257,7 +257,9 @@ VS Code exposes no API to rename another extension's webview tab, so hooks are p
 between builds; class fields `panelTab`, `applyTabIcon`, `tabBadgeAnchor` are stable):
 
 - `this.panelTab.title=<fn>(<req>.request.title)` → keep the raw title in `this.__ccTitle` and set
-  `globalThis.__claudeCompanionTabTitle(this, raw)` when present (else the raw title);
+  `globalThis.__claudeCompanionTabTitle(this, raw)` when present (else the raw title). Newer builds
+  (seen in 2.1.353) have `let n=<fn>(<req>.request.title);this.panelTab.title=this.distinctTabTitle?.(n)??n`;
+  the unit lists both `forms`, and exactly one match over all of them is required;
 - start of `applyTabIcon()` → `globalThis.__claudeCompanionTabSeen(this)`;
 - optional: `case"rename_session":return this.renameSession(...)` →
   `globalThis.__claudeCompanionSessionRenamed(sessionId, title)` first. An optional unit whose anchor
@@ -268,7 +270,11 @@ hosts in a set, and on every store change sets `[~] / [?] / [V] / [!]` + raw tit
 `host.tabBadgeAnchor.sessionId`. Patching is all-or-nothing (anchor must match exactly once, or
 nothing is written), keeps a pristine `.bak-claude-companion`, runs on activate and on
 `extensions.onDidChange`, and asks for one reload when it changed the file. Without the companion
-the patched code falls back to the raw title. Deactivate restores raw titles.
+the patched code falls back to Claude's own title. Deactivate restores raw titles.
+
+Newer Claude builds persist session ↔ tab title pairs and restore lost tabs by title, so
+`host.distinctTabTitle(title)` appends spaces until the title is unique. The companion passes its final
+(decorated) title through the same helper; `__ccTitle` keeps the title without that suffix.
 
 Claude names a tab without a session title `"Claude Code"` (both at panel creation and in the
 webview's `rename_tab`) and later renames it to the generated session title. `projectTabTitle`

@@ -194,6 +194,38 @@ test("a remembered new-tab chat keeps the project name when reopened from histor
 	}
 });
 
+test("tabs with the same project name stay unique through Claude's own helper", async () => {
+	const f = tabFixture();
+	try {
+		const hosts = [f.makeHost("chat-a"), f.makeHost("chat-b")];
+		// Same contract as Claude's: keep the tab's own unique title, else append spaces.
+		for (const host of hosts) {
+			host.distinctTabTitle = (title) => {
+				const others = hosts.filter((h) => h !== host).map((h) => h.panelTab.title);
+				const own = host.panelTab.title;
+				if (own.trimEnd() === title.trimEnd() && !others.includes(own)) return own;
+				let out = title;
+				while (others.includes(out)) out += " ";
+				return out;
+			};
+			f.rename(host, "Claude Code");
+		}
+		await settle();
+		assert.deepEqual(hosts.map((h) => h.panelTab.title), ["my-app", "my-app "]);
+		for (const host of hosts) globalThis.__claudeCompanionTabSeen(host);
+		assert.deepEqual(hosts.map((h) => h.panelTab.title), ["my-app", "my-app "], "stable on re-apply");
+		assert.equal(hosts[1].__ccTitle, "Claude Code");
+
+		hosts[0].distinctTabTitle = () => {
+			throw new Error("changed");
+		};
+		f.rename(hosts[0], "Claude Code");
+		assert.equal(hosts[0].panelTab.title, "my-app", "a failing helper never breaks the title");
+	} finally {
+		f.cleanup();
+	}
+});
+
 test("a restored tab with a stale decorated title waits for Claude's own title", () => {
 	const f = tabFixture();
 	try {

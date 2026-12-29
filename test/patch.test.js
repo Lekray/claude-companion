@@ -15,6 +15,13 @@ const SAMPLE =
 	"this.panelTab.title=n3($.request.title),this.lastRenameTabFlags={a:1},this.applyTabIcon();" +
 	'return{type:"rename_tab_response"}}}applyTabIcon(){if(!this.panelTab)return;this.icon="x"}}';
 
+// Claude Code 2.1.353+ makes the title unique among the open tabs.
+const SAMPLE_DISTINCT = SAMPLE.replace(
+	'typeof $.request.title==="string")this.panelTab.title=n3($.request.title),this.lastRenameTabFlags={a:1},this.applyTabIcon();',
+	'typeof $.request.title==="string"){let n=n3($.request.title);this.panelTab.title=this.distinctTabTitle?.(n)??n,' +
+		"this.lastRenameTabFlags={a:1},this.applyTabIcon()}"
+);
+
 // Plus the request switch of Claude Code 2.1.312 that carries the optional rename anchor.
 const SAMPLE_RENAME =
 	SAMPLE +
@@ -126,6 +133,30 @@ test("patched code calls the companion hooks and falls back without them", () =>
 	});
 	assert.equal(hooked.host.panelTab.title, "[~] Fix parser");
 	assert.equal(seen.length, 1);
+});
+
+test("the unique-title form of newer builds is patched and falls back to Claude's own title", () => {
+	assert.notEqual(SAMPLE_DISTINCT, SAMPLE);
+	const res = patch.applyUnits(SAMPLE_DISTINCT);
+	assert.deepEqual(res.applied, REQUIRED);
+	assert.deepEqual(res.missing, []);
+	assert.deepEqual(patch.applyUnits(SAMPLE_DISTINCT + SAMPLE).missing, REQUIRED, "two forms at once are ambiguous");
+	const run = (globals, distinct) => {
+		const ctx = vm.createContext(Object.assign({ distinct }, globals));
+		ctx.globalThis = ctx;
+		vm.runInContext(
+			`${res.text}; var host = new P(); host.panelTab = { title: "" }; host.distinctTabTitle = distinct; function n3(t) { return t; }`,
+			ctx
+		);
+		vm.runInContext('host.processRequest({ request: { type: "rename_tab", title: "Fix parser" } })', ctx);
+		return ctx.host;
+	};
+	const plain = run({}, (t) => `${t} `);
+	assert.equal(plain.panelTab.title, "Fix parser ");
+	assert.equal(plain.__ccTitle, "Fix parser", "the raw title stays without Claude's suffix");
+	assert.equal(run({}, undefined).panelTab.title, "Fix parser");
+	const hooked = run({ __claudeCompanionTabTitle: (_h, raw) => `[~] ${raw}` }, (t) => `${t} `);
+	assert.equal(hooked.panelTab.title, "[~] Fix parser");
 });
 
 test("decorateTitle and stripMarker", () => {

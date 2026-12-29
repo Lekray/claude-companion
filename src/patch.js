@@ -7,15 +7,27 @@ const fs = require("fs");
 
 const BACKUP_SUFFIX = ".bak-claude-companion";
 
+// A unit has one `anchor` + `replace`, or several `forms` of them for different Claude builds.
 const UNITS = [
 	{
 		// Every webview-driven rename of a session tab goes through here; the raw title is kept on
 		// the panel host so the companion can re-decorate it whenever the session status changes.
 		marker: "__claudeCompanionTabTitle",
-		anchor: /this\.panelTab\.title=([\w$]+)\(([\w$]+)\.request\.title\)/g,
-		replace: (_m, cap, req) =>
-			`this.__ccTitle=${cap}(${req}.request.title),this.panelTab.title=globalThis.__claudeCompanionTabTitle?` +
-			"globalThis.__claudeCompanionTabTitle(this,this.__ccTitle):this.__ccTitle"
+		forms: [
+			{
+				// Newer builds make the title unique among the tabs (they restore sessions by tab title).
+				anchor: /let ([\w$]+)=([\w$]+)\(([\w$]+)\.request\.title\);this\.panelTab\.title=(this\.distinctTabTitle\?\.\(\1\)\?\?\1)(?=[,;}])/g,
+				replace: (_m, raw, cap, req, own) =>
+					`let ${raw}=${cap}(${req}.request.title);this.__ccTitle=${raw},this.panelTab.title=` +
+					`globalThis.__claudeCompanionTabTitle?globalThis.__claudeCompanionTabTitle(this,${raw}):${own}`
+			},
+			{
+				anchor: /this\.panelTab\.title=([\w$]+)\(([\w$]+)\.request\.title\)/g,
+				replace: (_m, cap, req) =>
+					`this.__ccTitle=${cap}(${req}.request.title),this.panelTab.title=globalThis.__claudeCompanionTabTitle?` +
+					"globalThis.__claudeCompanionTabTitle(this,this.__ccTitle):this.__ccTitle"
+			}
+		]
 	},
 	{
 		// Runs whenever Claude refreshes the tab icon (session bound, state or permissions changed):
@@ -51,12 +63,15 @@ function applyUnits(text, units = UNITS) {
 			present.push(unit.marker);
 			continue;
 		}
-		const matches = out.match(unit.anchor);
-		if (!matches || matches.length !== 1) {
+		// Exactly one match over all forms; anything else is not the code we know.
+		const found = (unit.forms || [unit])
+			.map((form) => ({ form, count: (out.match(form.anchor) || []).length }))
+			.filter((item) => item.count > 0);
+		if (found.length !== 1 || found[0].count !== 1) {
 			(unit.optional ? skipped : missing).push(unit.marker);
 			continue;
 		}
-		out = out.replace(unit.anchor, unit.replace);
+		out = out.replace(found[0].form.anchor, found[0].form.replace);
 		applied.push(unit.marker);
 	}
 	return { text: out, applied, present, missing, skipped };

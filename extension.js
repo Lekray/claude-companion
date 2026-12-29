@@ -1970,6 +1970,25 @@ function hostTitleMode(host, recheck = false) {
 	return entry.fresh === true ? "always" : "untitled";
 }
 
+// Claude restores sessions by tab title and so keeps the titles unique (trailing spaces). Its own
+// helper is applied to the final title too, because several tabs may carry the same project name.
+function distinctTitle(host, title) {
+	if (typeof host.distinctTabTitle !== "function") return title;
+	const distinct = safe(() => host.distinctTabTitle(title), title);
+	return typeof distinct === "string" && distinct ? distinct : title;
+}
+
+function hostTitle(host, raw, recheck = false) {
+	const title = patch.decorateTitle(
+		raw,
+		hostStatus(host),
+		tabMarkersEnabled(),
+		projectTabTitle(),
+		hostTitleMode(host, recheck)
+	);
+	return distinctTitle(host, title);
+}
+
 // Re-applies the marker of one host; drops hosts whose panel is gone.
 function retitleHost(host) {
 	try {
@@ -1979,16 +1998,10 @@ function retitleHost(host) {
 		// Before Claude's first rename a new tab carries the raw placeholder; any other title may be a
 		// stale decorated one restored by VS Code, so it waits for Claude's rename instead.
 		if (typeof host.__ccTitle !== "string") {
-			if (patch.stripMarker(panel.title) !== patch.UNTITLED_TAB_TITLE) return;
+			if (patch.stripMarker(panel.title).trimEnd() !== patch.UNTITLED_TAB_TITLE) return;
 			host.__ccTitle = patch.UNTITLED_TAB_TITLE;
 		}
-		const title = patch.decorateTitle(
-			host.__ccTitle,
-			hostStatus(host),
-			tabMarkersEnabled(),
-			projectTabTitle(),
-			hostTitleMode(host)
-		);
+		const title = hostTitle(host, host.__ccTitle);
 		if (panel.title !== title) panel.title = title;
 	} catch {
 		tabHosts.delete(host);
@@ -2007,7 +2020,7 @@ function installTabHooks() {
 			// A new title from Claude may be the user's rename: check the session again.
 			const recheck = host.__ccSeenRaw !== raw;
 			host.__ccSeenRaw = raw;
-			return patch.decorateTitle(raw, hostStatus(host), tabMarkersEnabled(), projectTabTitle(), hostTitleMode(host, recheck));
+			return hostTitle(host, raw, recheck);
 		} catch {
 			return raw;
 		}
@@ -2041,7 +2054,9 @@ function removeTabHooks() {
 	delete globalThis.__claudeCompanionSessionRenamed;
 	for (const host of Array.from(tabHosts)) {
 		try {
-			if (host.panelTab && typeof host.__ccTitle === "string") host.panelTab.title = host.__ccTitle;
+			if (host.panelTab && typeof host.__ccTitle === "string") {
+				host.panelTab.title = distinctTitle(host, host.__ccTitle);
+			}
 		} catch {
 			// panel already disposed
 		}
@@ -2127,7 +2142,7 @@ function checkActiveTab(reason) {
 		const input = tab.input;
 		const viewType = input && typeof input.viewType === "string" ? input.viewType : "";
 		if (!viewType.endsWith("claudeVSCodePanel")) return;
-		const label = typeof tab.label === "string" ? patch.stripMarker(tab.label) : "";
+		const label = typeof tab.label === "string" ? patch.stripMarker(tab.label).trimEnd() : "";
 		if (!label) return;
 		const current = activeStore();
 		const list = current && current.sessions ? Object.values(current.sessions) : [];
